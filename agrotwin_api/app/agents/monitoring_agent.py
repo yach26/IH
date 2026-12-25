@@ -176,7 +176,8 @@ class MonitoringAgent:
         self.watched: set[int] = set()
         self.bus.subscribe(EventType.PLAN_CREATED.value, self._on_plan_created)
         self.bus.subscribe(EventType.HEAVY_RAIN_ALERT.value, self.on_event)
-        self.bus.subscribe(EventType.SOIL_REPORT_UPDATED.value, self.on_event)
+        # We no longer subscribe to SOIL_REPORT_UPDATED here because the frontend explicitly
+        # calls /recommend immediately after confirmation. Subscribing here causes a double-run.
         self.bus.subscribe(EventType.WEATHER_FORECAST_CHANGED.value, self.on_event)
         self.bus.subscribe(EventType.CROP_STAGE_CHANGED.value, self.on_event)
         self.bus.subscribe(EventType.FERTILIZER_APPLIED.value, self.on_event)

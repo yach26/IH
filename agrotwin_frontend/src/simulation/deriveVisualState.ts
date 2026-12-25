@@ -1,61 +1,83 @@
 import type { WhatIfPlanSide } from "@/lib/api";
-import type { CropModelProps } from "@/components/features/CropModel";
 
-type Sufficiency = CropModelProps["nutrientSufficiency"];
-type WaterLevel = CropModelProps["waterStress"];
-type Vigor = CropModelProps["vigor"];
+export interface CropVisualState {
+  nutrientScore: number;
+  waterScore: number;
+  vigorScore: number;
+  nutrientLabel: string;
+  waterLabel: string;
+}
 
 const NUTRIENTS = ["N", "P2O5", "K2O"] as const;
 
-/** Nutrient sufficiency from the real gap/shortfall/excess the backend already
- * returns for this scenario side — never a separate invented score. */
-export function deriveNutrientSufficiency(side: WhatIfPlanSide | null | undefined): Sufficiency {
-  if (!side) return "unknown";
-  const totalGap = NUTRIENTS.reduce((sum, n) => sum + (side.gap[n] || 0), 0);
-  const totalShortfall = NUTRIENTS.reduce((sum, n) => sum + (side.shortfall[n] || 0), 0);
-  const totalExcess = NUTRIENTS.reduce((sum, n) => sum + (side.excess[n] || 0), 0);
-  if (totalGap <= 0) return totalExcess > 0 ? "suboptimal" : "optimal";
-  const shortfallRatio = totalShortfall / totalGap;
-  if (shortfallRatio > 0.3) return "deficient";
-  if (totalExcess > totalGap * 0.5) return "suboptimal";
-  return "optimal";
-}
-
-/** Field-level water stress (Low/Elevated/Not available) is the real signal
- * already computed by /twin from irrigation type + weather forecast. A
- * hypothetical what-if rainfall can only nudge the SCENARIO side one notch
- * better/worse relative to the field's actual forecast — it never runs a
- * new water-balance calculation of its own. */
-export function deriveWaterStress(
+export function deriveVisualState(
+  side: WhatIfPlanSide | null | undefined,
   twinLabel: string | undefined,
   hypotheticalRainMm: number | null,
   actualRainMm: number | null | undefined
-): WaterLevel {
-  const base: WaterLevel = twinLabel === "Elevated" ? "moderate" : twinLabel === "Low" ? "none" : "unknown";
-  if (hypotheticalRainMm == null || actualRainMm == null || Number.isNaN(hypotheticalRainMm)) return base;
-  const order: WaterLevel[] = ["none", "moderate", "high"];
-  const idx = order.indexOf(base === "unknown" ? "none" : base);
-  if (hypotheticalRainMm < actualRainMm) return order[Math.min(idx + 1, order.length - 1)];
-  if (hypotheticalRainMm > actualRainMm) return order[Math.max(idx - 1, 0)];
-  return base;
-}
+): CropVisualState {
+  let nutrientScore = 1.0;
+  let nutrientLabel = "Optimal";
+  
+  if (side) {
+    const totalGap = NUTRIENTS.reduce((sum, n) => sum + (side.gap[n] || 0), 0);
+    const totalShortfall = NUTRIENTS.reduce((sum, n) => sum + (side.shortfall[n] || 0), 0);
+    const totalExcess = NUTRIENTS.reduce((sum, n) => sum + (side.excess[n] || 0), 0);
+    
+    if (totalGap > 0) {
+      const shortfallRatio = totalShortfall / totalGap;
+      nutrientScore = Math.max(0, 1.0 - shortfallRatio);
+      
+      if (shortfallRatio > 0.3) {
+        nutrientLabel = "Deficient";
+      } else if (totalExcess > totalGap * 0.5) {
+        nutrientLabel = "Suboptimal (Excess)";
+        nutrientScore = Math.max(0.4, 1.0 - (totalExcess / totalGap) * 0.2);
+      } else if (shortfallRatio > 0.05) {
+        nutrientLabel = "Suboptimal (Shortfall)";
+      }
+    } else {
+      if (totalExcess > 0) {
+        nutrientLabel = "Suboptimal (Excess)";
+        nutrientScore = 0.8;
+      }
+    }
+  } else {
+    nutrientScore = 0;
+    nutrientLabel = "Unknown";
+  }
 
-/** Vigor is a deterministic combination of the two signals above — no
- * randomness, no slider read directly, only the already-derived states. */
-export function deriveVigor(nutrient: Sufficiency, water: WaterLevel): Vigor {
-  const nutrientScore = nutrient === "optimal" ? 0 : nutrient === "suboptimal" ? -1 : nutrient === "deficient" ? -2 : 0;
-  const waterScore = water === "none" ? 0 : water === "moderate" ? -1 : water === "high" ? -2 : 0;
-  const total = nutrientScore + waterScore;
-  if (total === 0) return "thriving";
-  if (total >= -1) return "healthy";
-  if (total >= -3) return "below-average";
-  return "stressed";
+  let waterScore = 1.0;
+  let waterLabel = "Low";
+  
+  if (twinLabel === "Elevated") { waterScore = 0.6; waterLabel = "Elevated"; }
+  if (twinLabel === "High") { waterScore = 0.3; waterLabel = "High"; }
+  
+  if (hypotheticalRainMm != null && actualRainMm != null && !Number.isNaN(hypotheticalRainMm)) {
+    const diff = hypotheticalRainMm - actualRainMm;
+    if (diff < 0) {
+      const stressIncrease = Math.min(0.6, Math.abs(diff) / 100);
+      waterScore = Math.max(0.1, waterScore - stressIncrease);
+    } else if (diff > 0) {
+      const relief = Math.min(0.6, diff / 100);
+      waterScore = Math.min(1.0, waterScore + relief);
+    }
+    waterLabel = waterScore < 0.4 ? "High" : waterScore < 0.8 ? "Elevated" : "Low";
+  }
+
+  const vigorScore = Math.max(0.1, Math.min(1.0, nutrientScore * 0.6 + waterScore * 0.4));
+  
+  return {
+    nutrientScore,
+    waterScore,
+    vigorScore,
+    nutrientLabel,
+    waterLabel
+  };
 }
 
 const KNOWN_CROPS = ["Banana", "Cotton", "Sugarcane", "Rice"];
 
-/** "Cotton (Bt)" -> "Cotton"; anything unrecognized is passed through as-is
- * so CropModel can fall back to its illustrative (non-3D) plant. */
 export function normalizeCropType(crop: string | null | undefined): string {
   if (!crop) return "";
   const clean = crop.split("(")[0].trim();
