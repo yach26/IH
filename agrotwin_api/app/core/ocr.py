@@ -479,47 +479,10 @@ def run_ocr_pipeline(data: bytes, filename: str) -> dict[str, Any]:
     ]
 
     if needs_review and blocks:
-        try:
-            from .llm import generate_chat_completion
-            import json
-            missing = ", ".join(needs_review)
-            prompt = f"Extract the following missing soil health fields from the raw text: {missing}.\n\nRaw Text:\n{parsed['raw_text']}\n\nReturn JSON with the missing keys and their numeric values, or null if not found. Only return the JSON object."
-            messages = [
-                {"role": "system", "content": "You are a data extractor. Output ONLY valid JSON containing the requested keys and their numeric values. No markdown wrapping."},
-                {"role": "user", "content": prompt}
-            ]
-            llm_resp = generate_chat_completion(messages)
-            try:
-                clean_json = llm_resp.strip()
-                if clean_json.startswith("```json"):
-                    clean_json = clean_json[7:-3].strip()
-                elif clean_json.startswith("```"):
-                    clean_json = clean_json[3:-3].strip()
-                    
-                refined = json.loads(clean_json)
-                if not isinstance(refined, dict):
-                    refined = {}
-                for field in needs_review:
-                    if field in refined and refined[field] is not None:
-                        try:
-                            val = float(refined[field])
-                            if not math.isfinite(val) or val < 0:
-                                continue
-                            if field == "ph" and not 3 <= val <= 11:
-                                continue
-                            if field == "oc_percent" and val > 10:
-                                continue
-                            fields[field]["value"] = val
-                            # LLM suggestions are not measured OCR confidence.
-                            fields[field]["confidence"] = 0.80
-                            if "_llm_refined" not in engine:
-                                engine += "_llm_refined"
-                        except (ValueError, TypeError):
-                            pass
-            except json.JSONDecodeError:
-                pass
-        except ImportError:
-            pass
+        # We used to call the LLM here to guess missing fields, but this was highly redundant
+        # and caused massive delays during upload. The user is presented with a verification
+        # screen anyway to correct or enter missing values manually.
+        pass
 
     needs_review = [
         f for f, v in fields.items()

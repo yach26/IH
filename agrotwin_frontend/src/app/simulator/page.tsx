@@ -6,7 +6,7 @@ import Link from "next/link";
 import { whatIf, recommend, getTwin, fieldDisplayName, type WhatIfResponse, type WhatIfPlanSide, type TwinResponse } from "@/lib/api";
 import { useFieldParam } from "@/lib/useFieldParam";
 import FieldOnboarding from "@/components/ui/FieldOnboarding";
-import { deriveNutrientSufficiency, deriveWaterStress, deriveVigor, normalizeCropType } from "@/simulation/deriveVisualState";
+import { deriveVisualState, normalizeCropType } from "@/simulation/deriveVisualState";
 
 // Sketchfab iframes shouldn't SSR, and there's no need to pay for the 3D
 // bundle at all until a field with real scenario data actually renders.
@@ -157,12 +157,8 @@ function FieldSimulator({ fieldId, displayId }: { fieldId: string; displayId: st
   const cropType = normalizeCropType(twin?.crop || result?.crop);
   const actualRainMm = twin?.weather?.rainfall_mm_next_7d ?? null;
   const hypotheticalRainMm = rain.trim() ? Number(rain) : null;
-  const baselineNutrients = deriveNutrientSufficiency(result?.original);
-  const scenarioNutrients = deriveNutrientSufficiency(result?.simulated);
-  // The baseline always reflects the field's real current forecast; only the
-  // scenario side moves if the farmer entered a hypothetical rainfall.
-  const baselineWater = deriveWaterStress(twin?.waterStress?.label, actualRainMm, actualRainMm);
-  const scenarioWater = deriveWaterStress(twin?.waterStress?.label, hypotheticalRainMm, actualRainMm);
+  const baselineVisualState = deriveVisualState(result?.original, twin?.waterStress?.label, actualRainMm, actualRainMm);
+  const scenarioVisualState = deriveVisualState(result?.simulated, twin?.waterStress?.label, hypotheticalRainMm, actualRainMm);
   return <main className="mx-auto max-w-5xl space-y-6 p-4 md:p-8">
     <header><p className="text-sm font-semibold text-emerald-800">Field {displayId}</p><h1 className="mt-2 text-3xl font-bold">Fertilizer scenario report</h1><p className="mt-3 text-slate-600">See how changing your saved fertilizer mix affects nutrient supply and product cost. This comparison does not record an application.</p><Link className="mt-3 inline-block underline" href={`/dashboard?field=${encodeURIComponent(fieldId)}`}>View field data and Proof Trace</Link></header>
     <ol aria-label="How the comparison works" className="grid gap-3 text-sm sm:grid-cols-3">{["1. Confirm soil and crop", "2. Generate a baseline plan", "3. Compare nutrients and cost"].map(step => <li key={step} className="rounded-lg border bg-white p-3">{step}</li>)}</ol>
@@ -217,11 +213,10 @@ function FieldSimulator({ fieldId, displayId }: { fieldId: string; displayId: st
             <CropModel
               cropType={cropType}
               growthStage={twin?.growthStage || ""}
-              vigor={deriveVigor(baselineNutrients, baselineWater)}
-              nutrientSufficiency={baselineNutrients}
-              waterStress={baselineWater}
+              visualState={baselineVisualState}
               confidence="HIGH"
               label={cropType || "Crop"}
+              instanceId={`${fieldId}-baseline`}
             />
           </div>
           <div>
@@ -229,11 +224,10 @@ function FieldSimulator({ fieldId, displayId }: { fieldId: string; displayId: st
             <CropModel
               cropType={cropType}
               growthStage={twin?.growthStage || ""}
-              vigor={deriveVigor(scenarioNutrients, scenarioWater)}
-              nutrientSufficiency={scenarioNutrients}
-              waterStress={scenarioWater}
+              visualState={scenarioVisualState}
               confidence="HIGH"
               label={cropType || "Crop"}
+              instanceId={`${fieldId}-scenario`}
             />
           </div>
         </div>
